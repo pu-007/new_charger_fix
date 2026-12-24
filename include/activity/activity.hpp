@@ -1,41 +1,39 @@
 #pragma once
-#include <array>
 #include <cstdio>
 #include <memory>
-#include <regex>
+#include <set>
 #include <string>
-class Activity
-{
-private:
-  Log& logger;
-  std::string execCommand(const char* cmd)
-  {
-    std::array<char, 128> buffer;
-    std::string result;
-    std::unique_ptr<FILE, decltype(&pclose)> pipe(popen(cmd, "r"), pclose);
-    if (!pipe)
-    {
-      logger.write(LogLevel::ERROR, "popen() failed!");
-    }
-    while (fgets(buffer.data(), buffer.size(), pipe.get()) != nullptr)
-    {
-      result += buffer.data();
-    }
-    return result;
-  }
 
-public:
-  Activity(Log& logger) : logger(logger) {}
-  bool isAppRunning(const std::string& packageName) {
-    std::string cmd = "dumpsys activity top | grep -E 'ACTIVITY|mResumedActivity'";
-    std::string output = execCommand(cmd.c_str());
-    std::istringstream iss(output);
-    std::string line;
-    while (std::getline(iss, line)) {
-        if (line.find(packageName) != std::string::npos) {
-            return true;
+inline std::string foregroundPackage(const std::string &line) {
+    // Android 版本和 ROM 使用不同的 ActivityRecord / Window 标记。
+    for (const char *marker : {"topResumedActivity", "mTopResumedActivity", "mResumedActivity",
+                               "ResumedActivity:", "mCurrentFocus=", "mFocusedApp="}) {
+        auto start = line.find(marker);
+        if (start == std::string::npos) continue;
+        const auto slash = line.find('/', start);
+        if (slash == std::string::npos) continue;
+        const auto before = line.find_last_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._", slash - 1);
+        return line.substr(before + 1, slash - before - 1);
+    }
+    return {};
+}
+
+inline bool gameInForeground(const std::set<std::string> &games) {
+    if (games.empty()) return false;
+    for (const auto *command : {"/system/bin/dumpsys -t 3 activity activities",
+                                "/system/bin/dumpsys -t 3 window windows"}) {
+        const auto closePipe = [](FILE *file) { pclose(file); };
+        std::unique_ptr<FILE, decltype(closePipe)> pipe(popen(command, "r"), closePipe);
+        if (!pipe) continue;
+        char line[2048];
+        bool found = false, match = false;
+        while (fgets(line, sizeof(line), pipe.get())) {
+            const auto package = foregroundPackage(line);
+            if (package.empty()) continue;
+            found = true;
+            if (games.count(package)) match = true;
         }
+        if (found) return match;
     }
     return false;
-  }
-};
+}

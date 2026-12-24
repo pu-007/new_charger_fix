@@ -1,8 +1,3 @@
-#!/bin/bash
-MODDIR=${0%/*}
-
-rm -rf /data/adb/bypass_charge.log
-rm -rf /data/adb/bypass_charge.ini
-cp -f $MODDIR/origin/input_suspend /sys/class/power_supply/battery/
-cp -f $MODDIR/origin/fast_charge_current /sys/class/power_supply/battery/
-cp -f $MODDIR/origin/thermal_input_current /sys/class/power_supply/battery/
+#!/system/bin/sh
+# 服务发现 remove 后会按运行时原值恢复，保留用户配置用于重新安装。
+rm -f /data/adb/bypass_charge.log

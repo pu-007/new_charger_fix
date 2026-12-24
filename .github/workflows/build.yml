@@ -1,36 +1,31 @@
-name: build
-
+name: Build Android module
 on:
   push:
-    branches: [ "main" ]
+    branches: [main]
   pull_request:
-    branches: [ "main" ]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
-
     runs-on: ubuntu-latest
-
     steps:
-    - uses: actions/checkout@v4
-    - name: 配置软件环境
-      run: |
-        sudo apt-get install -y aptitude
-        sudo aptitude update
-        curl -fsSL https://xmake.io/shget.text | bash
-        source ~/.xmake/profile
-        sudo aptitude install -y clang build-essential git gcc make cmake llvm lld
-        sudo aptitude upgrade -y
-    - uses: nttld/setup-ndk@v1
-      with:
-        ndk-version: r27
-        local-cache: true
-    - name: 编译软件
-      run: |
-        xmake f --host=android -m release -a arm64-v8a -p android
-        xmake
-    - uses: actions/upload-artifact@v4
-      with:
-        name: my-artifact
-        path: |
-          build/
+      - uses: actions/checkout@v4
+      - uses: xmake-io/github-action-setup-xmake@v1
+      - name: Test charging logic
+        run: |
+          c++ -std=c++17 -Wall -Wextra -Iinclude tests/charger.cpp -o /tmp/charger-test
+          /tmp/charger-test
+      - name: Build arm64 module
+        run: |
+          xmake f -p android -a arm64-v8a -m release --ndk="$ANDROID_NDK_LATEST_HOME" --ndk_sdkver=26
+          xmake build -r module
+          unzip -t build/android/arm64-v8a/release/module.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bypassCharger-arm64
+          path: build/android/arm64-v8a/release/module.zip
+          if-no-files-found: error

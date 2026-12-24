@@ -1,4 +1,8 @@
-MODDIR=${0%/*}
-chmod +x $MODDIR/module
-until [ -d /data/data/android ]; do sleep 1; done
-killall -15 module; nohup $MODDIR/module > /dev/null 2>&1 &
+#!/system/bin/sh
+cd "${0%/*}" || exit 1
+umask 077
+while [ "$(getprop sys.boot_completed)" != 1 ]; do
+    if [ -f disable ] || [ -f remove ] || [ ! -f module.prop ]; then exit 0; fi
+    sleep 3
+done
+exec ./module

@@ -1,26 +1,14 @@
-#!/bin/bash
-echo "欢迎使用旁路供电模块"
-echo "此模块可能会对您的设备造成一些不可消除的影响"
-echo "因为此模块的功能尚未完全测试，可能存在一些bug"
-echo "由于此模块所造成的损失，作者不承担任何责任"
-echo "在使用时可能会出现一些问题，请谨慎操作"
-echo "如有任何问题，请联系作者"
-echo "此安装脚本将会暂停30秒"
-echo "如果不想安装,请关闭安装工具或关机"
-sleep 30
-echo "正在安装旁路供电模块"
-cd $MODPATH
-cp -f $MODPATH/bypass_charge.ini /data/adb/bypass_charge.ini
-rm -f $MODPATH/bypass_charge.ini
-# 检查指定路径下的配置文件是否存在
-if [ -e /data/adb/bypass_charge.ini ]; then
-    echo "正在备份原有文件"
-    mkdir $MODPATH/origin
-    cp -f /sys/class/power_supply/battery/input_suspend $MODPATH/origin/input_suspend
-    cp -f /sys/class/power_supply/battery/fast_charge_current $MODPATH/origin/fast_charge_current
-    cp -f /sys/class/power_supply/battery/thermal_input_current $MODPATH/origin/thermal_input_current
+#!/system/bin/sh
+config=/data/adb/bypass_charge.ini
+ui_print "- 旁路供电模块 v7 · Redmi Note 10 Pro (chopin)"
+[ -s "$MODPATH/module" ] || abort "缺少 arm64 程序，请安装编译后的 module.zip"
+set_perm "$MODPATH/module" 0 0 0755
+if [ -f "$config" ]; then
+    ui_print "- 保留现有配置。模式 0 为夜间，1 为电流"
 else
-    rm -rf $MODPATH/origin/force_recharge
-    rm -rf $MODPATH/origin/night_charging
-    echo "检测到此次是更新操作，不进行备份"
+    cp "$MODPATH/bypass_charge.ini" "$config.tmp" && mv "$config.tmp" "$config" || abort "无法创建配置"
 fi
+set_perm "$config" 0 0 0600
+ui_print "- 配置 $config"
+ui_print "- 日志 /data/adb/bypass_charge.log"
+ui_print "- 节点支持取决于内核，暂停输入可能导致电池放电"
