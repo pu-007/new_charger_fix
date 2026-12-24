@@ -14,6 +14,7 @@ static const char *describe(Action action) {
     case Action::Suspend: return "夜间模式，暂停输入";
     case Action::Limit: return "电流模式，限制电流";
     case Action::Idle: return "闲时电流上限";
+    case Action::PauseCharging: return "热点模式，已请求暂停充电";
     case Action::Off: return "已退出控制";
     }
     return "未知状态";
@@ -44,7 +45,8 @@ int main() {
                 if (!input) throw std::runtime_error("无法打开配置文件");
                 config = loadConfig(input);
                 plugged = battery.plugged;
-                game = plugged && config.enabled && !config.always && gameInForeground(config.games);
+                game = config.mode != Mode::Hotspot && plugged && config.enabled && !config.always &&
+                       gameInForeground(config.games);
                 nextCheck = now + std::chrono::seconds(config.interval);
             }
             if (stopping) break;

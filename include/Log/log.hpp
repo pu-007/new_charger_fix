@@ -1,6 +1,7 @@
 #ifndef LOG_H
 #define LOG_H
 
+#include <cstdio>
 #include <iostream>
 #include <fstream>
 #include <string>
@@ -32,6 +33,12 @@ public:
             std::string time = getFormattedTime();
 
             m_file << time << " [" << levelToString(level) << "] " << message << std::endl;
+            // 长期开热点时保留上一段日志，限制存储占用。
+            if (m_file.tellp() >= 1024 * 1024) {
+                m_file.close();
+                std::rename(m_filename.c_str(), (m_filename + ".1").c_str());
+                m_file.open(m_filename, std::ios::trunc | std::ios::out);
+            }
         }
     }
 

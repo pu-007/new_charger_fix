@@ -9,7 +9,7 @@
 
 using Ini = std::map<std::string, std::map<std::string, std::string>>;
 
-enum class Mode { Night = 0, Current = 1 };
+enum class Mode { Night = 0, Current = 1, Hotspot = 2 };
 
 struct Config {
     bool enabled, always, temperature, capacity, idle, info;
@@ -60,7 +60,8 @@ inline Config loadConfig(std::istream &input) {
     Config c{};
     c.enabled = number("总开关", "开启旁路供电", 0, 1);
     c.always = number("总开关", "一直开启旁路供电", 0, 1);
-    c.mode = number("总开关", "旁路模式", 0, 1) == 0 ? Mode::Night : Mode::Current;
+    const int mode = number("总开关", "旁路模式", 0, 2);
+    c.mode = static_cast<Mode>(mode);
     c.interval = number("总开关", "间隔时间", 1, 3600);
     c.plugInterval = number("总开关", "插拔间隔", 1, 60);
     c.current = number("总开关", "电流", 0, 6000000);

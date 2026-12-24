@@ -1,6 +1,6 @@
 id=bypassCharger
 name=旁路供电模块 · chopin
-version=v7.0.0
-versionCode=7
+version=v7.1.0
+versionCode=8
 author=神墨, pu-007
-description=Redmi Note 10 Pro (chopin) 充电控制，配置 /data/adb/bypass_charge.ini，日志 /data/adb/bypass_charge.log
+description=chopin 充电控制，新装默认固定热点模式 55%～70%，配置 /data/adb/bypass_charge.ini，日志 /data/adb/bypass_charge.log

@@ -20,13 +20,26 @@ int main() {
     std::string text((std::istreambuf_iterator<char>(file)), {});
     std::istringstream defaults(text);
     auto c = loadConfig(defaults);
-    assert(c.enabled && !c.idle && !c.info && c.mode == Mode::Night);
+    assert(c.enabled && !c.idle && c.info && c.mode == Mode::Hotspot);
+    Policy hotspot;
+    c.always = c.idle = true; // 热点模式忽略游戏、一直开启和闲时快充。
+    assert(hotspot.decide(c, {true, 35, 69}, true) == Action::Off);
+    assert(hotspot.decide(c, {true, 35, 70}, false) == Action::PauseCharging);
+    assert(hotspot.decide(c, {true, 35, 56}, false) == Action::PauseCharging);
+    assert(hotspot.decide(c, {true, 35, 55}, false) == Action::Off);
+    assert(hotspot.decide(c, {true, 40, 50}, false) == Action::PauseCharging);
+    assert(hotspot.decide(c, {true, 38, 50}, false) == Action::PauseCharging);
+    assert(hotspot.decide(c, {true, 37, 50}, false) == Action::Off);
+    assert(hotspot.decide(c, {true, 41, 75}, false) == Action::PauseCharging);
+    assert(hotspot.decide(c, {true, 39, 55}, false) == Action::PauseCharging);
+    assert(hotspot.decide(c, {false, 41, 75}, false) == Action::Off);
+    assert(hotspot.decide(c, {true, 38, 60}, false) == Action::Off);
     std::istringstream legacy("\xef\xbb\xbf" + text +
         "\r\n[闲时快充]\r\n开关状态=1\r\n快充电流=1000000000\r\n[总开关]\n旁路模式=1\n");
     auto old = loadConfig(legacy);
     assert(!old.idle && old.mode == Mode::Current);
     for (const auto *bad : {"[总开关]\n间隔时间=0", "[电池温度]\n开启温度=nan",
-                            "[电池电量]\n关闭电量=95", "[总开关]\n旁路模式=1x"}) {
+                            "[电池电量]\n关闭电量=95", "[总开关]\n旁路模式=1x", "[总开关]\n旁路模式=3"}) {
         std::istringstream invalid(text + "\n" + bad);
         expectError([&] { loadConfig(invalid); });
     }
@@ -36,7 +49,9 @@ int main() {
     assert(foregroundPackage("Hist #1: ActivityRecord{abc u0 old/.A}").empty());
 
     Policy policy;
-    c.capacity = c.temperature = true;
+    std::istringstream night(text + "\n[总开关]\n旁路模式=0\n[电池温度]\n开启温度=44\n关闭温度=40\n"
+                                  "[电池电量]\n开启电量=90\n关闭电量=60\n");
+    c = loadConfig(night);
     assert(policy.decide(c, {true, 44, 50}, false) == Action::Suspend);
     assert(policy.decide(c, {true, 41, 50}, false) == Action::Suspend);
     assert(policy.decide(c, {true, 39, 50}, false) == Action::Off);
@@ -63,11 +78,40 @@ int main() {
     const auto input = battery + "input_suspend";
     const auto fast = battery + "fast_charge_current";
     const auto thermal = battery + "thermal_input_current";
-    Power power(root);
+    const auto command = root + "current_cmd";
+    Power power(root, command);
     expectError([&] { power.sample(); });
-    std::ofstream(root + "usb/present") << 1;
     std::ofstream(battery + "temp") << 421;
     std::ofstream(battery + "capacity") << 81;
+    fs::create_directory(root + "ac");
+    std::ofstream(root + "ac/online") << 1;
+    std::ofstream(root + "usb/online") << 0;
+    assert(power.sample().plugged);
+    expectError([&] { power.apply(Action::PauseCharging, c); });
+    assert(!fs::exists(input) && !fs::exists(command));
+    for (const auto *bad : {"", "0", "1 2", "x 0", "0 1", "1 1", "0 0 0"}) {
+        std::ofstream(command) << bad;
+        expectError([&] { power.apply(Action::PauseCharging, c); });
+        assert(readNode(command) == bad);
+    }
+    for (const std::string flag : {"0", "1"}) {
+        std::ofstream(command) << flag << " 0\n";
+        assert(power.apply(Action::PauseCharging, c));
+        assert(readNode(command) == flag + " 1");
+        assert(!power.apply(Action::PauseCharging, c));
+        assert(power.apply(Action::Off, c));
+        assert(readNode(command) == flag + " 0");
+    }
+    power.apply(Action::PauseCharging, c);
+    std::ofstream(command) << "0 0";
+    expectError([&] { power.apply(Action::PauseCharging, c); });
+    assert(!power.apply(Action::PauseCharging, c));
+    assert(readNode(command) == "0 0");
+    power.apply(Action::Off, c);
+    std::ofstream(root + "ac/online") << 0;
+    assert(!power.sample().plugged);
+    std::ofstream(root + "usb/present") << 1;
+    assert(power.sample().plugged);
     assert(power.sample().temperature == 42.1);
     std::ofstream(input) << 0;
     std::ofstream(fast) << 2000;

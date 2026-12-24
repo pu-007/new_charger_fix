@@ -22,8 +22,8 @@ inline std::optional<int> readNumber(const std::string &path) {
     return number;
 }
 
-inline bool writeNumber(const std::string &path, int value) {
-    const auto data = std::to_string(value) + "\n";
+inline bool writeNode(const std::string &path, const std::string &value) {
+    const auto data = value + "\n";
     const int fd = open(path.c_str(), O_WRONLY | O_CLOEXEC);
     if (fd < 0) return false;
     const auto count = write(fd, data.data(), data.size());
