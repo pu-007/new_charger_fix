@@ -37,6 +37,7 @@ int main() {
     std::string lastSource;
     int chargingSamples = 0;
     bool waitingForCooling = false;
+    bool usingEstimate = false;
     std::string lastError;
     logger.write(INFO, "旁路供电服务已启动");
     while (!stopping && access("disable", F_OK) != 0 && access("remove", F_OK) != 0 &&
@@ -56,16 +57,26 @@ int main() {
             }
             if (stopping) break;
             const auto action = policy.decide(config, battery, game);
+            if (usingEstimate != (policy.controlLevel() != battery.capacity)) {
+                usingEstimate = policy.controlLevel() != battery.capacity;
+                logger.write(INFO, std::string(usingEstimate ? "显示偏高，按电量计估算控制 " : "恢复按系统电量控制 ") +
+                             std::to_string(policy.controlLevel()) + "%，" + power.details(battery));
+            }
             const bool changed = power.apply(action, config, policy.triggers());
             if (changed) logger.write(INFO, describe(action));
             const bool cooling = action == Action::PauseCharging && config.capacity &&
-                                 battery.capacity <= config.capacityOff;
+                                 policy.controlLevel() <= config.capacityOff;
             if (cooling && !waitingForCooling)
                 logger.write(WARNING, "已到回充电量，等待电池降温，" + power.details(battery));
             waitingForCooling = cooling;
             const auto source = plugged ? readNode("/sys/class/power_supply/usb/real_type") : "";
             const bool newSource = source != lastSource;
             lastSource = source;
+            const auto refresh = power.refreshStatus(now, changed || newSource);
+            if (refresh == Power::Refresh::Sent)
+                logger.write(INFO, "停充期间持续显示 Charging，已重发停充通知，" + power.details(battery));
+            if (refresh == Power::Refresh::Failed)
+                logger.write(WARNING, "重发停充通知失败，" + power.details(battery));
             // 此机型充入为负。滤掉插线、切换协议和电量计刷新时的瞬态读数。
             if (action != Action::PauseCharging || changed || newSource ||
                 readNumber("/sys/class/power_supply/battery/current_now").value_or(0) > -100000) {
@@ -74,7 +85,7 @@ int main() {
                 logger.write(WARNING, "停充后仍持续充入，" + power.details(battery));
             }
             if (config.info && (changed || newSource || now >= nextInfo)) {
-                logger.write(INFO, power.details(battery));
+                logger.write(INFO, power.details(battery) + "，控制电量=" + std::to_string(policy.controlLevel()) + "%");
                 nextInfo = now + std::chrono::seconds(config.infoInterval);
             }
             lastError.clear();

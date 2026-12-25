@@ -22,6 +22,21 @@ int main() {
     auto c = loadConfig(defaults);
     assert(c.enabled && !c.idle && c.info && c.mode == Mode::Hotspot);
     Policy hotspot;
+    Policy stale;
+    assert(stale.decide(c, {true, 30, 91, 7867}, false) == Action::PauseCharging);
+    assert(stale.decide(c, {true, 30, 91, 7867}, false) == Action::PauseCharging);
+    assert(stale.decide(c, {true, 30, 91, 7867}, false) == Action::PauseCharging);
+    assert(stale.controlLevel() == 83);
+    assert(stale.decide(c, {true, 30, 91, 5200}, false) == Action::PauseCharging);
+    assert(stale.decide(c, {true, 30, 91, 5100}, false) == Action::Off);
+    assert(stale.decide(c, {true, 30, 91, 6200}, false) == Action::Off);
+    assert(stale.decide(c, {true, 30, 91, 6600}, false) == Action::PauseCharging);
+    assert(stale.decide(c, {true, 41, 91, 5100}, false) == Action::PauseCharging);
+    assert(stale.decide(c, {true, 37, 91, 5100}, false) == Action::Off);
+    assert(stale.decide(c, {false, 30, 91, 5100}, false) == Action::Off);
+    assert(stale.decide(c, {true, 30, 91, 5100}, false) == Action::PauseCharging);
+    assert(stale.decide(c, {true, 30, 91}, false) == Action::PauseCharging);
+    assert(stale.controlLevel() == 91);
     c.always = c.idle = true; // 热点模式忽略游戏、一直开启和闲时快充。
     assert(hotspot.decide(c, {true, 35, 69}, true) == Action::Off);
     assert(hotspot.decide(c, {true, 35, 70}, false) == Action::PauseCharging);
@@ -91,6 +106,15 @@ int main() {
     std::ofstream(root + "ac/online") << 1;
     std::ofstream(root + "usb/online") << 0;
     assert(power.sample().plugged);
+    assert(!power.sample().rawSoc);
+    fs::create_directory(root + "bms");
+    std::ofstream(root + "bms/model_name") << "bq27z561";
+    std::ofstream(root + "bms/charge_counter") << 2826000;
+    std::ofstream(root + "bms/charge_full") << 3592000;
+    std::ofstream(root + "bms/capacity_raw") << 7867;
+    assert(power.sample().estimatedLevel() == 83);
+    std::ofstream(root + "bms/capacity_raw") << 0;
+    assert(!power.sample().rawSoc);
     expectError([&] { power.apply(Action::PauseCharging, c); });
     assert(!fs::exists(input) && !fs::exists(command));
     for (const auto *bad : {"", "0", "1 2", "x 0", "0 1", "1 1", "0 0 0"}) {
@@ -119,6 +143,20 @@ int main() {
     std::ofstream(battery + "status") << "Not charging";
     assert(power.apply(Action::PauseCharging, c));
     assert(readNumber(cool) == 1 && readNode(command) == "0 1");
+    const auto now = std::chrono::steady_clock::now();
+    using Refresh = Power::Refresh;
+    std::ofstream(fast) << 0;
+    std::ofstream(battery + "status") << "Charging";
+    assert(power.refreshStatus(now, false) == Refresh::Skip);
+    assert(power.refreshStatus(now, false) == Refresh::Skip); // 实际仍在充入
+    std::ofstream(battery + "current_now") << 140000;
+    assert(power.refreshStatus(now, true) == Refresh::Skip);
+    assert(power.refreshStatus(now, false) == Refresh::Skip);
+    assert(power.refreshStatus(now, false) == Refresh::Sent);
+    assert(power.refreshStatus(now, false) == Refresh::Skip);
+    assert(power.refreshStatus(now, false) == Refresh::Skip);
+    assert(readNumber(cool) == 1 && readNode(command) == "0 1");
+    fs::remove(fast);
     assert(!fs::exists(input));
     assert(power.apply(Action::Off, c));
     assert(readNumber(cool) == 0 && readNode(command) == "0 0");

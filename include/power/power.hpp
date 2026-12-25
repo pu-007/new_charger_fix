@@ -3,6 +3,7 @@
 #include "file/file.hpp"
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <stdexcept>
 #include <vector>
@@ -11,14 +12,26 @@ struct Battery {
     bool plugged;
     double temperature;
     int capacity;
+    std::optional<int> rawSoc = {}; // bq27z561，单位 0.01%
+
+    // chopin 电量计中段显示约为整数 RSOC 加 4，低电量和满电区另有映射。
+    int estimatedLevel() const {
+        if (!rawSoc) return capacity;
+        if (*rawSoc <= 990) return (*rawSoc + 89) / 90;
+        if (*rawSoc > 9500) return 100;
+        return std::min(99, (*rawSoc + 50) / 100 + 4);
+    }
 };
 
 enum class Action { Off, Suspend, Limit, Idle, PauseCharging };
 
 class Policy {
     bool hot = false, full = false;
+    int staleSamples = 0;
+    int level = 0;
 
 public:
+    int controlLevel() const { return level; }
     int triggers() const { return (hot ? 1 : 0) | (full ? 2 : 0); }
 
     void resume(int flags) {
@@ -27,6 +40,15 @@ public:
     }
 
     Action decide(const Config &c, const Battery &battery, bool game) {
+        level = battery.capacity;
+        // 系统报 Charging 时，驱动可能一直保留旧的高电量。回充期间也需防止被旧值再次停充。
+        const int estimate = battery.estimatedLevel();
+        if (c.enabled && battery.plugged && c.mode == Mode::Hotspot && c.capacity && level >= estimate + 2) {
+            staleSamples = std::min(staleSamples + 1, 3);
+            if (staleSamples == 3) level = estimate;
+        } else {
+            staleSamples = 0;
+        }
         if (!c.enabled || !battery.plugged) {
             hot = full = false;
             return Action::Off;
@@ -34,7 +56,7 @@ public:
         if (c.mode == Mode::Hotspot) {
             // 固定热点只看供电、电量和温度。达到下限即解除对应条件。
             hot = c.temperature && (hot ? battery.temperature > c.tempOff : battery.temperature >= c.tempOn);
-            full = c.capacity && (full ? battery.capacity > c.capacityOff : battery.capacity >= c.capacityOn);
+            full = c.capacity && (full ? level > c.capacityOff : level >= c.capacityOn);
             return hot || full ? Action::PauseCharging : Action::Off;
         }
         // 温度和电量独立记录，退出游戏后保留仍在回差范围内的触发条件。
@@ -49,6 +71,7 @@ public:
 };
 
 class Power {
+    using Clock = std::chrono::steady_clock;
     struct Change {
         std::string path;
         std::string original, applied;
@@ -59,6 +82,21 @@ class Power {
     Action active = Action::Off;
     bool overridden = false;
     int requested = 0;
+    bool mismatch = false;
+    Clock::time_point nextRefresh{};
+
+    std::optional<int> readRawSoc() const {
+        const auto bms = root + "bms/";
+        if (readNode(bms + "model_name") != "bq27z561") return {};
+        const auto raw = readNumber(bms + "capacity_raw");
+        const auto remaining = readNumber(bms + "charge_counter");
+        const auto full = readNumber(bms + "charge_full");
+        if (!raw || *raw < 0 || *raw > 10000 || !remaining || !full || *full <= 0 ||
+            *remaining < 0 || *remaining > *full) return {};
+        // 跨电量计刷新周期读取时允许小幅偏差。
+        if (std::abs(10000LL * *remaining / *full - *raw) > 100) return {};
+        return raw;
+    }
 
     void update(const std::string &path, const std::string &previous, const std::string &value) {
         if (value == previous) return;
@@ -161,13 +199,36 @@ public:
         if (!known || !temp || *temp < -400 || *temp > 1000 ||
             !capacity || *capacity < 0 || *capacity > 100)
             throw std::runtime_error("外部供电、电池温度或电量读取异常");
-        return {plugged, *temp / 10.0, *capacity};
+        return {plugged, *temp / 10.0, *capacity, readRawSoc()};
+    }
+
+    // 重发相同的主充停充命令，让 MTK 重新通知电池驱动。失败时保留已有停充请求。
+    enum class Refresh { Skip, Sent, Failed };
+    Refresh refreshStatus(Clock::time_point now, bool newSource) {
+        if (active != Action::PauseCharging || newSource || now < nextRefresh ||
+            readNode(battery + "status") != "Charging" ||
+            readNumber(battery + "current_now").value_or(-1) < 0 ||
+            readNumber(battery + "fast_charge_current") != 0 || readNode(coolMode) != "1") {
+            mismatch = false;
+            return Refresh::Skip;
+        }
+        if (!mismatch) {
+            mismatch = true;
+            return Refresh::Skip;
+        }
+        mismatch = false;
+        const auto &entry = changes.back();
+        if (entry.path != command || readNode(command) != entry.applied) return Refresh::Skip;
+        nextRefresh = now + std::chrono::seconds(60);
+        if (!writeNode(command, entry.applied) || readNode(command) != entry.applied) return Refresh::Failed;
+        return Refresh::Sent;
     }
 
     std::string details(const Battery &b) const {
         return std::string(b.plugged ? "已接电" : "未接电") + "，温度 " + std::to_string(b.temperature) +
                " °C，电量 " + std::to_string(b.capacity) +
-               "%，状态 " + readNode(battery + "status") + "，电流(µA) " + readNode(battery + "current_now") +
+               "%，原始电量(0.01%)=" + (b.rawSoc ? std::to_string(*b.rawSoc) : "N/A") +
+               "，状态 " + readNode(battery + "status") + "，电流(µA) " + readNode(battery + "current_now") +
                "，电压(µV) " + readNode(battery + "voltage_now") + "，current_cmd=" + readNode(command) +
                "，类型=" + readNode(root + "usb/real_type") + "，cool_mode=" + readNode(coolMode) +
                "，FCC(µA)=" + readNode(battery + "fast_charge_current") +
@@ -178,6 +239,7 @@ public:
 
     bool restore() {
         active = Action::Off;
+        mismatch = false;
         for (auto it = changes.begin(); it != changes.end();) {
             const auto current = readNode(it->path);
             // 系统或其他温控服务已经接管的节点不再覆盖。

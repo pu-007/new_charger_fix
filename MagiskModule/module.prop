@@ -1,6 +1,6 @@
 id=bypassCharger
 name=旁路供电模块 · chopin
-version=v7.3.0
-versionCode=10
+version=v7.3.1
+versionCode=11
 author=神墨, pu-007
 description=chopin 充电控制，新装默认固定热点模式 55%～70%，配置 /data/adb/bypass_charge.ini，日志 /data/adb/bypass_charge.log
