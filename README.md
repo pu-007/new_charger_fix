@@ -10,6 +10,8 @@
 
 旁路供电模块基于 [神墨的 new_charger](https://github.com/SMlc666/new_charger)。v7.3 新装默认使用固定热点模式（模式 2），无线热点需要在系统设置里开启。[安装与升级](#安装与升级)
 
+可以配合 [HotspotGate](https://github.com/pu-007/HotspotGate) 管理热点、查看连接设备、广电 SIM 信号和流量。也可以在手机与管理设备上登录同一个 Tailscale 网络，通过手机的 Tailscale IP 加后台端口访问，例如 `http://100.x.y.z:8080`。两端需要在线且路由可达；`gate.lan` 仅在热点局域网解析，Tailscale 访问请用 Tailscale IP。旁路供电模块负责按电量和温度控制充电，不负责启动热点或配置 Tailscale。
+
 模式 2 在每次接电后按电池状态工作，独立于热点开关、前台应用、一直开启和闲时快充。默认每 10 秒采样一次，电量达到 70% 或电池温度达到 40 °C 时请求停充。电量限制在降到 55% 时解除，温度限制在回落到 37 °C 时解除。两个条件都解除后才释放停充请求。若停充后电量稳定在 70% 附近，模块会保持该状态。重连或重启后重新判断上限。
 
 在 MIUI 14.0.8.0 和 Hua 4.19.325 上，单独写入 `current_cmd` 后曾出现系统显示 Not charging，电池仍以约 3.2 A 充入的情况。v7.2 先将 `main/cool_mode` 设为 1，请求快充管理器将电池充电电流上限（FCC）降至 0，再保留 `current_cmd` 第一列并将第二列改为 1，暂停主充。释放时按相同顺序恢复本模块修改过的节点。缺少 `cool_mode` 的内核仅请求主充停充。已有主充停充请求或节点格式异常时记录错误。[小米快充控制](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/chopin-r-oss/drivers/power/supply/mediatek/charger/mtk_chg_type_det.c#L825-L842) · [MTK 主充控制](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/chopin-r-oss/drivers/power/supply/mediatek/charger/mtk_charger.c#L4243-L4286)
