@@ -32,6 +32,10 @@ int main() {
     assert(hotspot.decide(c, {true, 37, 50}, false) == Action::Off);
     assert(hotspot.decide(c, {true, 41, 75}, false) == Action::PauseCharging);
     assert(hotspot.decide(c, {true, 39, 55}, false) == Action::PauseCharging);
+    assert(hotspot.decide(c, {true, 39, 15}, false) == Action::PauseCharging);
+    assert(hotspot.decide(c, {true, 37, 15}, false) == Action::Off);
+    assert(hotspot.decide(c, {true, 35, 60}, false) == Action::Off);
+    assert(hotspot.decide(c, {true, 35, 70}, false) == Action::PauseCharging);
     assert(hotspot.decide(c, {false, 41, 75}, false) == Action::Off);
     assert(hotspot.decide(c, {true, 38, 60}, false) == Action::Off);
     std::istringstream legacy("\xef\xbb\xbf" + text +
@@ -108,6 +112,54 @@ int main() {
     assert(!power.apply(Action::PauseCharging, c));
     assert(readNode(command) == "0 0");
     power.apply(Action::Off, c);
+    fs::create_directory(root + "main");
+    const auto cool = root + "main/cool_mode";
+    std::ofstream(cool) << 0;
+    std::ofstream(battery + "current_now") << -3213000;
+    std::ofstream(battery + "status") << "Not charging";
+    assert(power.apply(Action::PauseCharging, c));
+    assert(readNumber(cool) == 1 && readNode(command) == "0 1");
+    assert(!fs::exists(input));
+    assert(power.apply(Action::Off, c));
+    assert(readNumber(cool) == 0 && readNode(command) == "0 0");
+    std::ofstream(cool) << 1; // 系统已有的快充限制由系统释放。
+    power.apply(Action::PauseCharging, c);
+    assert(power.restore() && readNumber(cool) == 1);
+    std::ofstream(cool) << 2;
+    expectError([&] { power.apply(Action::PauseCharging, c); });
+    assert(readNumber(cool) == 2 && readNode(command) == "0 0");
+    std::ofstream(cool) << 0;
+    power.apply(Action::PauseCharging, c);
+    std::ofstream(command) << "1 0";
+    expectError([&] { power.apply(Action::PauseCharging, c); });
+    assert(readNumber(cool) == 0 && readNode(command) == "1 0");
+    power.apply(Action::Off, c);
+    const auto state = root + "pause";
+    std::istringstream recoveryConfig(text);
+    const auto config = loadConfig(recoveryConfig);
+    {
+        Power first(root, command, state);
+        Policy before;
+        auto action = before.decide(config, {true, 41, 71}, false);
+        first.apply(action, config, before.triggers());
+        action = before.decide(config, {true, 36, 65}, false);
+        first.apply(action, config, before.triggers());
+    }
+    Power restarted(root, command, state);
+    Policy after;
+    after.resume(restarted.recoverPause());
+    assert(after.decide(config, {true, 38, 60}, false) == Action::PauseCharging);
+    assert(after.decide(config, {true, 38, 55}, false) == Action::Off);
+    restarted.apply(Action::Off, config);
+    assert(!fs::exists(state) && readNumber(cool) == 0 && readNode(command) == "1 0");
+    restarted.apply(Action::PauseCharging, config, 2);
+    std::ofstream(command) << "0 0";
+    Power interrupted(root, command, state);
+    assert(interrupted.recoverPause() == 0);
+    assert(!fs::exists(state) && readNumber(cool) == 0 && readNode(command) == "0 0");
+    std::ofstream(state) << "previous-boot 012";
+    Power rebooted(root, command, state);
+    assert(rebooted.recoverPause() == 0);
     std::ofstream(root + "ac/online") << 0;
     assert(!power.sample().plugged);
     std::ofstream(root + "usb/present") << 1;

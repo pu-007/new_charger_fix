@@ -23,15 +23,20 @@ static const char *describe(Action action) {
 int main() {
     // service.sh 从模块目录启动。用目录锁避免重复进程同时操作充电节点。
     const int lock = open(".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0) return 1;
+    if (lock < 0 || flock(lock, LOCK_EX | LOCK_NB) != 0) return 2;
     std::signal(SIGTERM, stop);
     std::signal(SIGINT, stop);
     Log logger("/data/adb/bypass_charge.log");
-    Power power;
+    Power power("/sys/class/power_supply/", "/proc/mtk_battery_cmd/current_cmd", ".pause");
     Policy policy;
+    policy.resume(power.recoverPause());
+    if (policy.triggers()) logger.write(INFO, "已接续本次开机的停充请求");
     Config config{};
     Clock::time_point nextCheck{}, nextInfo{};
     bool game = false, plugged = false;
+    std::string lastSource;
+    int chargingSamples = 0;
+    bool waitingForCooling = false;
     std::string lastError;
     logger.write(INFO, "旁路供电服务已启动");
     while (!stopping && access("disable", F_OK) != 0 && access("remove", F_OK) != 0 &&
@@ -51,8 +56,24 @@ int main() {
             }
             if (stopping) break;
             const auto action = policy.decide(config, battery, game);
-            if (power.apply(action, config)) logger.write(INFO, describe(action));
-            if (config.info && now >= nextInfo) {
+            const bool changed = power.apply(action, config, policy.triggers());
+            if (changed) logger.write(INFO, describe(action));
+            const bool cooling = action == Action::PauseCharging && config.capacity &&
+                                 battery.capacity <= config.capacityOff;
+            if (cooling && !waitingForCooling)
+                logger.write(WARNING, "已到回充电量，等待电池降温，" + power.details(battery));
+            waitingForCooling = cooling;
+            const auto source = plugged ? readNode("/sys/class/power_supply/usb/real_type") : "";
+            const bool newSource = source != lastSource;
+            lastSource = source;
+            // 此机型充入为负。滤掉插线、切换协议和电量计刷新时的瞬态读数。
+            if (action != Action::PauseCharging || changed || newSource ||
+                readNumber("/sys/class/power_supply/battery/current_now").value_or(0) > -100000) {
+                chargingSamples = 0;
+            } else if (++chargingSamples == 3) {
+                logger.write(WARNING, "停充后仍持续充入，" + power.details(battery));
+            }
+            if (config.info && (changed || newSource || now >= nextInfo)) {
                 logger.write(INFO, power.details(battery));
                 nextInfo = now + std::chrono::seconds(config.infoInterval);
             }
@@ -60,9 +81,16 @@ int main() {
             wait = std::min(config.plugInterval, config.interval);
             if (config.info) wait = std::min(wait, config.infoInterval);
         } catch (const std::exception &e) {
-            policy = {};
+            chargingSamples = 0;
             nextCheck = {};
             std::string error = e.what();
+            // 一次读数失败时保留热点停充请求，下一次采样仍失败再释放。
+            if (lastError.empty() && config.mode == Mode::Hotspot && policy.triggers()) {
+                lastError = error;
+                logger.write(WARNING, error + "，稍后重试");
+                sleep(2);
+                continue;
+            }
             if (!power.restore()) error += "，恢复失败，将重试";
             if (error != lastError) logger.write(ERROR, error);
             lastError = error;

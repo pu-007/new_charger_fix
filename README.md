@@ -1,16 +1,22 @@
 # 旁路供电模块 · chopin
 
-本项目基于 [神墨的 new_charger](https://github.com/SMlc666/new_charger)，目标设备为 Redmi Note 10 Pro 国行版（chopin）。v7.1 新装默认使用固定热点模式，适合长期接电、熄屏共享网络的设备。
+本项目基于 [神墨的 new_charger](https://github.com/SMlc666/new_charger)，目标设备为 Redmi Note 10 Pro 国行版（chopin）。v7.3 新装默认使用固定热点模式，适合长期接电、熄屏共享网络的设备。
 
 ## 固定热点模式
 
 模式 2 在每次接电后按电池状态工作，独立于热点开关、前台应用、一直开启和闲时快充。默认每 10 秒采样一次，电量达到 70% 或电池温度达到 40 °C 时请求停充。电量限制在降到 55% 时解除，温度限制在回落到 37 °C 时解除。两个条件都解除后才释放停充请求。若停充后电量稳定在 70% 附近，模块会保持该状态。重连或重启后重新判断上限。
 
-使用 [小米 chopin 公开驱动](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/chopin-r-oss/drivers/power/supply/mediatek/charger/mtk_charger.c#L4239-L4286) 的 `current_cmd` 协议，保持第一列 USB 限制标志，第二列从 0 改为 1 请求停充，释放时恢复原值。若已有停充请求、节点不可用或格式异常，记录错误并停止本次操作。该模式不写 input_suspend、功率路径或充电电流。
+在 MIUI 14.0.8.0 和 Hua 4.19.325 上，单独写入 `current_cmd` 后曾出现系统显示 Not charging，电池仍以约 3.2 A 充入的情况。v7.2 先将 `main/cool_mode` 设为 1，请求快充管理器将电池充电电流上限（FCC）降至 0，再保留 `current_cmd` 第一列并将第二列改为 1，暂停主充。释放时按相同顺序恢复本模块修改过的节点。缺少 `cool_mode` 的内核仅请求主充停充。已有主充停充请求或节点格式异常时记录错误。[小米快充控制](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/chopin-r-oss/drivers/power/supply/mediatek/charger/mtk_chg_type_det.c#L825-L842) · [MTK 主充控制](https://github.com/MiCode/Xiaomi_Kernel_OpenSource/blob/chopin-r-oss/drivers/power/supply/mediatek/charger/mtk_charger.c#L4243-L4286)
 
-MIUI 14.0.8.0 国行版和 Hua 4.19 启动镜像中都能找到相关接口字符串。实机需要 root、支持模块服务的管理器及读写权限。安装后带热点负载观察日志。第二列为 1 时，结合半小时到一小时的电量变化和电池电流确认供电效果。插电后若持续掉电并反复回充，说明当前组合仍在消耗电池。接口回读成功只能证明驱动接受了请求。
+在电量达到停充阈值时接上充电头，保持热点负载 10～15 分钟。查看日志中协议稳定后的 `current_cmd=0 1`（或 `1 1`）、`cool_mode=1`、FCC 为 0、主/从泵为 0/0，并对比多次电池电流与剩余电荷。此机型充入时电流为负，停充请求后连续三次采样仍充入至少 100 mA 会记录警告。持续掉电说明电池仍在承担负载。
+
+从 70% 降到 60% 时继续停充，从 55% 回充到 60% 时继续充电。低电量和过热同时出现时，日志会记录等待降温的原因。深度休眠可能延迟采样。
+
+热点停充期间首次读取异常会在 2 秒后重试，连续异常时尝试释放控制。服务脚本在子进程异常退出 5 秒后尝试重启。模块目录的 `.pause` 保存当前开机期间的触发条件和开关归属，重启服务后核对节点再恢复控制。整机重启后按新读数判断。
 
 ## 安装与升级
+
+可以直接从 [GitHub Releases](https://github.com/pu-007/new_charger_fix/releases/latest) 下载 `module.zip`，在 BakaSU 等模块管理器里安装并重启。
 
 从本仓库 Actions 的成功构建下载 bypassCharger-arm64，解压外层归档，在支持 Magisk 模块格式的管理器中安装里面的 `module.zip`，重启生效。程序面向 ARM64、Android 8.0 及以上，静态链接 C++ 运行库，支持 4 KiB 和 16 KiB 页面。实际兼容性取决于管理器的 service.sh 支持、内核节点及其访问权限。
 
@@ -27,7 +33,7 @@ MIUI 14.0.8.0 国行版和 Hua 4.19 启动镜像中都能找到相关接口字�
 | --- | --- | --- |
 | 0 夜间模式 | input_suspend | 写入 1，部分内核会断开充电输入，可能造成插电时仍然耗电 |
 | 1 电流模式 | fast_charge_current、thermal_input_current | 在驱动当前上限内限制电流，配置使用节点原始单位 |
-| 2 固定热点 | /proc/mtk_battery_cmd/current_cmd | 按电量和温度暂停电池充电 |
+| 2 固定热点 | /sys/class/power_supply/main/cool_mode、/proc/mtk_battery_cmd/current_cmd | 按电量和温度暂停快充和主充 |
 
 程序读取 `/sys/class/power_supply/` 下的 usb/present、usb/online 和 ac/online 判断是否接电，读取 battery/temp 和 battery/capacity 判断电池状态。温度按 0.1 °C 读取。检查节点失败时记录错误并尝试恢复已修改的值。遇到系统接管时保留系统新值，等待本次触发结束。拔线、关闭总开关、禁用模块或正常停止服务时恢复本次修改前的值。
 

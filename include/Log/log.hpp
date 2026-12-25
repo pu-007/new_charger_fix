@@ -20,7 +20,7 @@ class Log
 public:
     Log(const std::string &filename, LogLevel level = INFO) : m_filename(filename), m_level(level)
     {
-        m_file.open(filename, std::ios::trunc | std::ios::out);
+        m_file.open(filename, std::ios::app | std::ios::out);
     }
     ~Log()
     {

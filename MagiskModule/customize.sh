@@ -1,6 +1,6 @@
 #!/system/bin/sh
 config=/data/adb/bypass_charge.ini
-ui_print "- 旁路供电模块 v7.1 · Redmi Note 10 Pro (chopin)"
+ui_print "- 旁路供电模块 v7.3 · Redmi Note 10 Pro (chopin)"
 [ -s "$MODPATH/module" ] || abort "缺少 arm64 程序，请安装编译后的 module.zip"
 set_perm "$MODPATH/module" 0 0 0755
 if [ -f "$config" ]; then
